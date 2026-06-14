@@ -1148,6 +1148,19 @@ def _extract_html(msg):
     return None
 
 
+def _html_to_text(raw_html: str) -> str:
+    """Reduce an HTML body to readable plain text.
+
+    Drops <script>/<style>/<head> blocks (their contents are markup, not body
+    text), converts <br> to newlines, strips remaining tags, and unescapes
+    entities.
+    """
+    text = re.sub(r"(?is)<(script|style|head)\b[^>]*>.*?</\1>", "", raw_html)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    return html.unescape(text).strip()
+
+
 def _extract_text(msg):
     if msg.is_multipart():
         text_parts = []
@@ -1164,16 +1177,20 @@ def _extract_text(msg):
                 if payload:
                     charset = part.get_content_charset() or "utf-8"
                     raw_html = payload.decode(charset, errors="replace")
-                    text = re.sub(r"<br\s*/?>", "\n", raw_html, flags=re.I)
-                    text = re.sub(r"<[^>]+>", "", text)
-                    text = html.unescape(text)
-                    text_parts.append(text.strip())
+                    text_parts.append(_html_to_text(raw_html))
         return "\n".join(text_parts)
     else:
         payload = msg.get_payload(decode=True)
         if payload:
             charset = msg.get_content_charset() or "utf-8"
-            return payload.decode(charset, errors="replace")
+            decoded = payload.decode(charset, errors="replace")
+            # Proton (via Bridge) delivers HTML mail as a single-part
+            # text/html message rather than multipart/alternative. Strip it to
+            # readable text like the multipart branch; otherwise raw HTML source
+            # leaks into the reader.
+            if msg.get_content_type() == "text/html":
+                return _html_to_text(decoded)
+            return decoded
     return ""
 
 

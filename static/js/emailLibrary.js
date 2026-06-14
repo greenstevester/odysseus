@@ -2500,6 +2500,11 @@ function _setBubblesDisabled(v) {
 
 function _renderEmailBody(data) {
   const plain = (typeof data?.body === 'string' && data.body.length) ? data.body : '';
+  // HTML mail (single-part text/html, e.g. Proton) carries a real HTML body.
+  // The plain-text self/sent and boundary paths below escape `plain`, which is
+  // only a tag-stripped fallback for such mail — so yield to the HTML renderer
+  // (server-parsed thread bubbles still take precedence when available).
+  const hasHtml = !!(data && data.body_html);
   const folder = String(data?.folder || '').toLowerCase();
   const isSentFolder = folder.includes('sent');
   const fromAddr = String(data?.from_address || '').toLowerCase().trim();
@@ -2508,7 +2513,7 @@ function _renderEmailBody(data) {
   // Messages authored by the user (Sent folder or self-sent copies in INBOX)
   // are current authored text. Do not let cached boundaries or HTML
   // blockquote parsing hide the whole thing behind "Earlier reply".
-  if ((isSentFolder || isMine) && plain) {
+  if ((isSentFolder || isMine) && plain && !hasHtml) {
     const plainTurns = _renderPlaintextThread(plain);
     if (plainTurns && !/^\s*<details\b/i.test(plainTurns.trim())) {
       return _foldSignature(plainTurns, null);
@@ -2527,7 +2532,7 @@ function _renderEmailBody(data) {
   }
   const b = data && data.boundaries;
   // Use cached boundaries when present AND we have plain-text body to slice
-  if (b && plain && (b.sig_start >= 0 || b.quote_start >= 0)) {
+  if (b && plain && !hasHtml && (b.sig_start >= 0 || b.quote_start >= 0)) {
     // Pick the EARLIER of the two as the cut for "everything below this is
     // foldable", but render sig and quote with their own labels.
     let sig = (typeof b.sig_start === 'number' && b.sig_start >= 0) ? b.sig_start : -1;
