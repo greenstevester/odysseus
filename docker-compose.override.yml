@@ -1,0 +1,31 @@
+# Local-only override (untracked, not in git). Adds a headless Proton Mail
+# Bridge so Odysseus can reach a Proton mailbox over IMAP/SMTP on the shared
+# odysseus_default network. Proton Bridge only accepts loopback connections, so
+# the image wraps it with a socat proxy inside the container:
+#   container port 143 -> Bridge IMAP (STARTTLS, self-signed cert)
+#   container port 25  -> Bridge SMTP (STARTTLS, self-signed cert)
+# Odysseus tolerates the self-signed cert (imaplib/smtplib use the CERT_NONE
+# stdlib context). Reachable only as protonmail-bridge:143 / protonmail-bridge:25
+# from inside the compose network; no ports are published to the host.
+#
+# We build a thin image on top of shenxn/protonmail-bridge (pinned by digest) to
+# add libfido2-1. Bridge self-updates at runtime from the image baked-in 3.19.0
+# to a newer build (3.24.2) that dynamically links libfido2.so.1, which the
+# stale base image lacks, so the bridge binary fails to load and serves nothing.
+# Installing libfido2-1 (pulls libcbor0.10) fixes the launch. If a later
+# auto-update needs another lib the symptom repeats: ports 143/25 accept but the
+# IMAP/SMTP banner is empty -> ldd the updated binary and add the missing pkg.
+services:
+  protonmail-bridge:
+    build:
+      dockerfile_inline: |
+        FROM shenxn/protonmail-bridge@sha256:3717b4441130675dc9131196de9f9c5287d2ea21b138d83b0486429e1737638a
+        RUN apt-get update \
+         && apt-get install -y --no-install-recommends libfido2-1 \
+         && rm -rf /var/lib/apt/lists/*
+    restart: unless-stopped
+    volumes:
+      - protonmail:/root
+
+volumes:
+  protonmail:
